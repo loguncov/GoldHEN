@@ -76,6 +76,23 @@ PIDFILE=/var/run/pppwn.pid
 # PS4 MAC address — set to block PS4 internet access (leave empty to skip)
 PS4_MAC=
 
+_watchdog() {
+    local pid=$1 log=$2 stuck=0
+    while kill -0 "$pid" 2>/dev/null; do
+        sleep 10
+        if tail -1 "$log" 2>/dev/null | grep -q "Waiting for LCP configure reject"; then
+            stuck=$((stuck + 1))
+            if [ $stuck -ge 9 ]; then
+                echo "[$(date)] Watchdog: pppwn stuck, restarting..." >> "$log"
+                kill "$pid" 2>/dev/null
+                return
+            fi
+        else
+            stuck=0
+        fi
+    done
+}
+
 _loop() {
     if [ -n "$PS4_MAC" ]; then
         iptables -I FORWARD -m mac --mac-source "$PS4_MAC" -j DROP 2>/dev/null || true
@@ -87,7 +104,13 @@ _loop() {
             --fw "$FW" \
             --stage1 "$STAGE1" \
             --stage2 "$STAGE2" \
-            --auto-retry >> /var/log/pppwn.log 2>&1
+            --auto-retry >> /var/log/pppwn.log 2>&1 &
+        PPPWN_PID=$!
+        _watchdog $PPPWN_PID /var/log/pppwn.log &
+        WATCHDOG_PID=$!
+        wait $PPPWN_PID
+        kill $WATCHDOG_PID 2>/dev/null
+        wait $WATCHDOG_PID 2>/dev/null
         echo "[$(date)] PPPwn exited, restarting in 5s..." >> /var/log/pppwn.log
         sleep 5
     done
