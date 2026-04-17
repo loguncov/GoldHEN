@@ -76,17 +76,26 @@ PIDFILE=/var/run/pppwn.pid
 # PS4 MAC address — set to block PS4 internet access (leave empty to skip)
 PS4_MAC=
 
-start() {
-    echo "Starting PPPwn on $INTERFACE (FW $FW)..."
+_loop() {
     if [ -n "$PS4_MAC" ]; then
         iptables -I FORWARD -m mac --mac-source "$PS4_MAC" -j DROP 2>/dev/null || true
     fi
-    /opt/bin/pppwn \
-        --interface "$INTERFACE" \
-        --fw "$FW" \
-        --stage1 "$STAGE1" \
-        --stage2 "$STAGE2" \
-        --auto-retry > /var/log/pppwn.log 2>&1 &
+    while true; do
+        echo "[$(date)] Starting PPPwn..." >> /var/log/pppwn.log
+        /opt/bin/pppwn \
+            --interface "$INTERFACE" \
+            --fw "$FW" \
+            --stage1 "$STAGE1" \
+            --stage2 "$STAGE2" \
+            --auto-retry >> /var/log/pppwn.log 2>&1
+        echo "[$(date)] PPPwn exited, restarting in 5s..." >> /var/log/pppwn.log
+        sleep 5
+    done
+}
+
+start() {
+    echo "Starting PPPwn on $INTERFACE (FW $FW)..."
+    _loop &
     echo $! > "$PIDFILE"
     echo "PPPwn started (PID $(cat $PIDFILE))"
 }
