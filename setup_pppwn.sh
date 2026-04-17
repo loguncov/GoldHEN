@@ -84,7 +84,9 @@ PS4_MAC=$PS4_MAC
 start() {
     echo "Starting PPPwn on \$INTERFACE (FW \$FW)..."
     if [ -n "\$PS4_MAC" ]; then
-        iptables -I FORWARD -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
+        iptables -I FORWARD -p tcp -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
+        iptables -I FORWARD -p udp -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
+        iptables -I FORWARD -p icmp -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
     fi
     /opt/bin/pppwn \\
         --interface "\$INTERFACE" \\

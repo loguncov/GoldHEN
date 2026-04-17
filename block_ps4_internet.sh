@@ -15,8 +15,10 @@ if [ -z "$PS4_MAC" ]; then
     exit 1
 fi
 
-iptables -I FORWARD -m mac --mac-source "$PS4_MAC" -j DROP
-echo "[+] Blocked internet for MAC $PS4_MAC"
+iptables -I FORWARD -p tcp -m mac --mac-source "$PS4_MAC" -j DROP
+iptables -I FORWARD -p udp -m mac --mac-source "$PS4_MAC" -j DROP
+iptables -I FORWARD -p icmp -m mac --mac-source "$PS4_MAC" -j DROP
+echo "[+] Blocked internet (tcp/udp/icmp) for MAC $PS4_MAC"
 echo ""
 echo "To make permanent, add to S99pppwn:"
 echo "  PS4_MAC=$PS4_MAC"
