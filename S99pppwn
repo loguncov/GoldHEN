@@ -1,0 +1,50 @@
+#!/bin/sh
+
+ENABLED=yes
+INTERFACE=br0
+FW=1100
+STAGE1=/opt/share/pppwn/stage1.bin
+STAGE2=/opt/share/pppwn/stage2.bin
+PIDFILE=/var/run/pppwn.pid
+# PS4 MAC address — set to block PS4 internet access (leave empty to skip)
+PS4_MAC=
+
+start() {
+    echo "Starting PPPwn on $INTERFACE (FW $FW)..."
+    if [ -n "$PS4_MAC" ]; then
+        iptables -I FORWARD -m mac --mac-source "$PS4_MAC" -j DROP 2>/dev/null || true
+    fi
+    /opt/bin/pppwn \
+        --interface "$INTERFACE" \
+        --fw "$FW" \
+        --stage1 "$STAGE1" \
+        --stage2 "$STAGE2" \
+        --auto-retry > /var/log/pppwn.log 2>&1 &
+    echo $! > "$PIDFILE"
+    echo "PPPwn started (PID $(cat $PIDFILE))"
+}
+
+stop() {
+    echo "Stopping PPPwn..."
+    if [ -f "$PIDFILE" ]; then
+        kill "$(cat $PIDFILE)" 2>/dev/null
+        rm -f "$PIDFILE"
+    fi
+    killall pppwn 2>/dev/null || true
+}
+
+status() {
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
+        echo "PPPwn is running (PID $(cat $PIDFILE))"
+    else
+        echo "PPPwn is not running"
+    fi
+}
+
+case "$1" in
+    start)   start ;;
+    stop)    stop ;;
+    restart) stop; sleep 1; start ;;
+    status)  status ;;
+    *)       echo "Usage: $0 {start|stop|restart|status}" ;;
+esac
