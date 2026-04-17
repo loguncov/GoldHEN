@@ -80,7 +80,7 @@ _watchdog() {
     local pid=$1 log=$2 stuck=0
     while kill -0 "$pid" 2>/dev/null; do
         sleep 10
-        if tail -1 "$log" 2>/dev/null | grep -q "Waiting for LCP configure reject"; then
+        if tail -1 "$log" 2>/dev/null | grep -qE "Waiting for LCP configure reject|Waiting for stage1 to resume"; then
             stuck=$((stuck + 1))
             if [ $stuck -ge 9 ]; then
                 echo "[$(date)] Watchdog: pppwn stuck, restarting..." >> "$log"
