@@ -64,63 +64,144 @@ echo "[+] stage2.bin: $(wc -c < $PAYLOAD_DIR/stage2.bin) bytes"
 echo ""
 echo "[*] Writing /opt/etc/init.d/S99pppwn..."
 
-# Detect PS4 MAC (user must fill in PS4_MAC or it will be left empty)
-PS4_MAC=""
-echo "Enter PS4 MAC address to block internet (leave empty to skip):"
-read -r PS4_MAC_INPUT
-[ -n "$PS4_MAC_INPUT" ] && PS4_MAC="$PS4_MAC_INPUT"
+# Install accel-ppp for PPPoE internet server (needed after exploit)
+if ! command -v accel-pppd >/dev/null 2>&1; then
+    opkg install accel-ppp || { echo "[!] Failed to install accel-ppp"; exit 1; }
+fi
 
-cat > /opt/etc/init.d/S99pppwn << EOF
+# Write accel-ppp config
+cat > /opt/etc/accel-ppp.conf << 'ACCELEOF'
+[core]
+log-error=/var/log/accel-ppp.log
+thread-count=1
+
+[pppoe]
+interface=br0
+ac-name=PS4-Net
+
+[sessions]
+max-starting=4
+max-started=4
+
+[ip-pool]
+192.168.99.2-192.168.99.10,name=ps4pool
+
+[ppp]
+ipcp=1
+ipv6cp=0
+mtu=1480
+mru=1480
+unit=100
+
+[dns]
+dns1=8.8.8.8
+dns2=8.8.4.4
+
+[log]
+log-file=/var/log/accel-ppp.log
+
+[modules]
+log_file
+pppoe
+auth_noauth
+ippool
+ACCELEOF
+
+cat > /opt/etc/init.d/S99pppwn << 'EOF'
 #!/bin/sh
 
-ENABLED=yes
 INTERFACE=br0
 FW=1100
 STAGE1=/opt/share/pppwn/stage1.bin
 STAGE2=/opt/share/pppwn/stage2.bin
-PIDFILE=/var/run/pppwn.pid
-PS4_MAC=$PS4_MAC
+WAN=eth2.2
+PS4_SUBNET=192.168.99.0/24
+PIDFILE=/var/run/pppwn-loop.pid
+LOG=/var/log/pppwn.log
+
+setup_nat() {
+    echo 1 > /proc/sys/net/ipv4/ip_forward
+    iptables -t nat -C POSTROUTING -s "$PS4_SUBNET" -o "$WAN" -j MASQUERADE 2>/dev/null || \
+        iptables -t nat -A POSTROUTING -s "$PS4_SUBNET" -o "$WAN" -j MASQUERADE
+}
+
+wait_ppp_up() {
+    for i in $(seq 1 30); do
+        ip link show ppp100 >/dev/null 2>&1 && return 0
+        sleep 1
+    done
+    return 1
+}
+
+wait_ppp_down() {
+    while ip link show ppp100 >/dev/null 2>&1; do
+        sleep 5
+    done
+}
+
+loop() {
+    while true; do
+        echo "[$(date)] Starting PPPwn exploit..." >> "$LOG"
+        /opt/bin/pppwn \
+            --interface "$INTERFACE" \
+            --fw "$FW" \
+            --stage1 "$STAGE1" \
+            --stage2 "$STAGE2" \
+            --auto-retry >> "$LOG" 2>&1
+        echo "[$(date)] PPPwn done, starting PPPoE internet server..." >> "$LOG"
+        setup_nat
+        /opt/sbin/accel-pppd -c /opt/etc/accel-ppp.conf -p /var/run/accel-ppp.pid -d
+        if wait_ppp_up; then
+            echo "[$(date)] PPPoE session up, waiting for PS4 to disconnect..." >> "$LOG"
+            wait_ppp_down
+        fi
+        echo "[$(date)] PS4 disconnected, killing accel-ppp..." >> "$LOG"
+        kill "$(cat /var/run/accel-ppp.pid 2>/dev/null)" 2>/dev/null
+        killall accel-pppd 2>/dev/null || true
+        rm -f /var/run/accel-ppp.pid
+        echo "[$(date)] Restarting exploit mode in 3s..." >> "$LOG"
+        sleep 3
+    done
+}
 
 start() {
-    echo "Starting PPPwn on \$INTERFACE (FW \$FW)..."
-    if [ -n "\$PS4_MAC" ]; then
-        iptables -I FORWARD -p tcp -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
-        iptables -I FORWARD -p udp -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
-        iptables -I FORWARD -p icmp -m mac --mac-source "\$PS4_MAC" -j DROP 2>/dev/null || true
-    fi
-    /opt/bin/pppwn \\
-        --interface "\$INTERFACE" \\
-        --fw "\$FW" \\
-        --stage1 "\$STAGE1" \\
-        --stage2 "\$STAGE2" \\
-        --auto-retry > /var/log/pppwn.log 2>&1 &
-    echo \$! > "\$PIDFILE"
-    echo "PPPwn started (PID \$(cat \$PIDFILE))"
+    echo "Starting PPPwn service..."
+    loop &
+    echo $! > "$PIDFILE"
+    echo "PPPwn service started (PID $(cat $PIDFILE))"
 }
 
 stop() {
-    echo "Stopping PPPwn..."
-    if [ -f "\$PIDFILE" ]; then
-        kill "\$(cat \$PIDFILE)" 2>/dev/null
-        rm -f "\$PIDFILE"
+    echo "Stopping PPPwn service..."
+    if [ -f "$PIDFILE" ]; then
+        kill "$(cat $PIDFILE)" 2>/dev/null
+        rm -f "$PIDFILE"
     fi
     killall pppwn 2>/dev/null || true
+    kill "$(cat /var/run/accel-ppp.pid 2>/dev/null)" 2>/dev/null || true
+    killall accel-pppd 2>/dev/null || true
+    rm -f /var/run/accel-ppp.pid
 }
 
 status() {
-    if [ -f "\$PIDFILE" ] && kill -0 "\$(cat \$PIDFILE)" 2>/dev/null; then
-        echo "PPPwn is running (PID \$(cat \$PIDFILE))"
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
+        echo "PPPwn service is running (PID $(cat $PIDFILE))"
+        if ip link show ppp100 >/dev/null 2>&1; then
+            echo "PPPoE internet session: UP"
+        else
+            echo "PPPoE internet session: waiting for PS4"
+        fi
     else
-        echo "PPPwn is not running"
+        echo "PPPwn service is not running"
     fi
 }
 
-case "\$1" in
+case "$1" in
     start)   start ;;
     stop)    stop ;;
-    restart) stop; sleep 1; start ;;
+    restart) stop; sleep 2; start ;;
     status)  status ;;
-    *)       echo "Usage: \$0 {start|stop|restart|status}" ;;
+    *)       echo "Usage: $0 {start|stop|restart|status}" ;;
 esac
 EOF
 
