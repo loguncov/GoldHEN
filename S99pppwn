@@ -51,6 +51,10 @@ _loop() {
 }
 
 start() {
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat $PIDFILE)" 2>/dev/null; then
+        echo "PPPwn is already running (PID $(cat $PIDFILE))"
+        return
+    fi
     echo "Starting PPPwn on $INTERFACE (FW $FW)..."
     _loop &
     echo $! > "$PIDFILE"
